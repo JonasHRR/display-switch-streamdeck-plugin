@@ -11,9 +11,10 @@ $binary = Join-Path $plugin 'bin\display-config.exe'
 & $compiler /nologo /optimize+ /target:exe /reference:System.Web.Extensions.dll "/out:$binary" $source
 if ($LASTEXITCODE -ne 0) { throw "The C# compiler exited with error $LASTEXITCODE." }
 
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $destination = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'DisplaySwitch.streamDeckPlugin'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $stream = [IO.File]::Create($destination)
 try {
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
