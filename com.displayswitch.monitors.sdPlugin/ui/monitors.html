@@ -1,18 +1,27 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Monitor umschalten</title>
+    <title>Switch Monitors</title>
     <link rel="stylesheet" href="monitors.css">
 </head>
 <body>
     <fieldset>
-        <legend>Monitore für diese Taste</legend>
+        <legend>Monitors for this key</legend>
         <div id="monitors"></div>
     </fieldset>
-    <p id="status" role="status" aria-live="polite">Anzeigen werden geladen …</p>
-    <button id="refresh" type="button" disabled>Aktualisieren</button>
+    <div class="function-row">
+        <label for="mode">Function</label>
+        <select id="mode" aria-describedby="toggle-help" disabled>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+            <option value="toggle" selected>Toggle</option>
+        </select>
+    </div>
+    <p id="toggle-help" hidden>All checked monitors on? Toggle turns them off. Otherwise, it turns them all on.</p>
+    <p id="status" role="status" aria-live="polite">Loading monitors…</p>
+    <button id="refresh" type="button" disabled>Refresh</button>
     <script src="monitors.js"></script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 const list = document.getElementById("monitors");
 const status = document.getElementById("status");
 const refresh = document.getElementById("refresh");
+const mode = document.getElementById("mode");
+const toggleHelp = document.getElementById("toggle-help");
 
 function showStatus(message, error = false) {
     status.textContent = message;
@@ -8,7 +10,7 @@ function showStatus(message, error = false) {
 }
 
 const startupTimeout = setTimeout(() => {
-    showStatus("Stream Deck hat die Tasteneinstellungen nicht verbunden. Öffne die Taste erneut.", true);
+    showStatus("Stream Deck hasn't connected the settings panel. Try reopening it.", true);
 }, 8000);
 
 window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => {
@@ -20,7 +22,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
         settings = actionData.payload?.settings;
         if (!action || !uuid) throw new Error("Missing inspector context");
     } catch {
-        showStatus("Stream Deck hat die Tastendaten nicht übermittelt. Öffne die Taste erneut.", true);
+        showStatus("Stream Deck didn't send the key settings. Try reopening the panel.", true);
         return;
     }
 
@@ -32,12 +34,12 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
         send("sendToPlugin", { request: "monitors", settings });
         responseTimeout = setTimeout(() => {
             if (attempt < 3) request(attempt + 1);
-            else showStatus("Display Switch antwortet nicht. Versuche es mit „Aktualisieren“ oder starte Stream Deck neu.", true);
+            else showStatus("Display Switch isn't responding. Hit Refresh or restart Stream Deck.", true);
         }, 2500);
     };
     const load = () => {
         clearTimeout(responseTimeout);
-        showStatus("Anzeigen werden geladen …");
+        showStatus("Loading monitors…");
         request(1);
     };
 
@@ -49,14 +51,20 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
     socket.addEventListener("close", () => {
         clearTimeout(responseTimeout);
         refresh.disabled = true;
+        mode.disabled = true;
         list.querySelectorAll("input").forEach((input) => { input.disabled = true; });
-        showStatus("Verbindung zu Stream Deck getrennt.", true);
+        showStatus("Lost the connection to Stream Deck.", true);
     });
     refresh.addEventListener("click", load);
-    list.addEventListener("change", () => {
+    const save = () => {
         const monitorIds = Array.from(list.querySelectorAll("input:checked"), (input) => input.value);
-        settings = { ...settings, monitorIds };
+        settings = { ...settings, monitorIds, mode: mode.value };
         send("setSettings", settings);
+    };
+    list.addEventListener("change", save);
+    mode.addEventListener("change", () => {
+        toggleHelp.hidden = mode.value !== "toggle";
+        save();
     });
 
     socket.addEventListener("message", ({ data }) => {
@@ -68,7 +76,10 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
             return;
         }
 
-        const focused = document.activeElement?.value;
+        const focused = document.activeElement?.type === "checkbox" ? document.activeElement.value : undefined;
+        mode.value = payload.mode ?? "toggle";
+        mode.disabled = false;
+        toggleHelp.hidden = mode.value !== "toggle";
         const labels = payload.monitors.map((monitor) => {
             const label = document.createElement("label");
             const box = document.createElement("input");
@@ -79,14 +90,14 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
             const title = document.createElement("span");
             title.textContent = monitor.number ? `${monitor.number} · ${monitor.name}` : monitor.name;
             const state = document.createElement("small");
-            state.textContent = monitor.primary ? "Hauptmonitor · An" : monitor.active ? "An" :
-                monitor.available ? "Aus" : "Nicht erkannt";
+            state.textContent = monitor.primary ? "Primary · On" : monitor.active ? "On" :
+                monitor.available ? "Off" : "Disconnected";
             title.append(state);
             label.append(box, title);
             return label;
         });
         list.replaceChildren(...labels);
         if (focused) Array.from(list.querySelectorAll("input")).find((box) => box.value === focused)?.focus();
-        showStatus(labels.length ? "Mindestens ein Monitor bleibt aktiv." : "Keine Anzeigen erkannt.");
+        showStatus(labels.length ? "At least one monitor stays on." : "No monitors found.");
     });
 };

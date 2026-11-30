@@ -1,15 +1,27 @@
-# Display Switch für Stream Deck
+# Display Switch for Stream Deck
 
-1. `DisplaySwitch.streamDeckPlugin` öffnen und die Installation in Stream Deck bestätigen.
-2. Unter **Display Switch** die Aktion **Monitor umschalten** auf eine Taste ziehen.
-3. Unter **Monitore für diese Taste** die gewünschten Anzeigen auswählen. Für einzeln schaltbare Monitore je eine Taste anlegen.
+Turn monitors on or off from a Stream Deck key and get your layout back when you turn them on again.
 
-Sind alle ausgewählten Anzeigen aktiv, deaktiviert die Taste diese Anzeigen in Windows. Ist mindestens eine ausgewählte Anzeige inaktiv, aktiviert die Taste die gesamte Auswahl. Mindestens eine Anzeige bleibt aktiv. Ein deaktivierter Monitor kann daraufhin in den Standby wechseln, abhängig von seinem Modell und Eingang.
+## Set up a key
 
-Display Switch speichert die Desktop-Anordnung vor dem ersten Abschalten. Sobald die entsprechenden Anzeigen wieder aktiv sind, setzt das Plugin ihre Positionen, die Desktop-Auflösung, die Ausrichtung und den Hauptmonitor auf den gespeicherten Stand zurück. Wenn währenddessen eine Anzeige fehlt, kann Windows eine vorübergehend zusammenhängende Anordnung benötigen. Für eine neue Ausgangsanordnung zuerst die per Taste deaktivierten Anzeigen wieder einschalten und die Anordnung anschließend in Windows anpassen. Beim nächsten Abschalten übernimmt das Plugin die neuen Positionen.
+1. Open `DisplaySwitch.streamDeckPlugin` and confirm the install in Stream Deck.
+2. Drag **Switch Monitors** from **Display Switch** onto a key.
+3. Check the monitors you want that key to control, then pick a **Function**.
 
-Das Plugin verwendet die Windows-Anzeigekonfiguration und die von Stream Deck bereitgestellte Node.js-20-Laufzeit. Der WebSocket-Client `ws` ist im Paket enthalten. Das Plugin setzt einen erweiterten Desktop, Windows 10 oder neuer und Stream Deck 7.6 oder neuer voraus. Die gespeicherten Positionen liegen in `%LOCALAPPDATA%\DisplaySwitchStreamDeck\layout.json`. Stream Deck speichert die Auswahl pro Taste.
+| Function | What happens when you press the key |
+| --- | --- |
+| **On** | Turns on the checked monitors that are off. |
+| **Off** | Turns off the checked monitors that are on. |
+| **Toggle** | Turns the checked monitors off if they're all on. If any are off, it turns them all on. |
 
-## Aus dem Quellcode bauen
+Each key saves its own monitor selection and function. Existing keys default to **Toggle**. Windows always keeps at least one monitor on. It removes switched-off monitors from the desktop, and the monitors may go into standby.
 
-Im Projektordner `powershell -ExecutionPolicy Bypass -File .\build.ps1` ausführen. Der Build verwendet den mit Windows bereitgestellten .NET-Framework-C#-Compiler und erzeugt `dist\DisplaySwitch.streamDeckPlugin`.
+Display Switch saves your layout before turning a monitor off. When you turn it back on, the plugin restores the saved positions, desktop resolutions, orientations, and primary monitor as the available screens allow. To start from a new layout, turn your monitors back on, arrange them in Windows, then use the key again.
+
+## Build it yourself
+
+You'll need Windows 10 or later, Stream Deck 7.6 or later, and your monitors set to **Extend** in Windows. The plugin uses Windows display settings and Stream Deck's built-in Node.js 20. The WebSocket client `ws` is bundled.
+
+From the project folder, run `.\build.ps1` in PowerShell. It uses the Windows .NET Framework C# compiler and creates `dist\DisplaySwitch.streamDeckPlugin`.
+
+The saved monitor layout lives in `%LOCALAPPDATA%\DisplaySwitchStreamDeck\layout.json`.

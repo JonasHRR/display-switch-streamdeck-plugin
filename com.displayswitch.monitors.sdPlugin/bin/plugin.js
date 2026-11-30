@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { planSwitch } from "./layout.mjs";
+import { normalizeMode, planSwitch } from "./layout.mjs";
 
 const helperPath = fileURLToPath(new URL("./display-config.exe", import.meta.url));
 const dataPath = join(process.env.LOCALAPPDATA, "DisplaySwitchStreamDeck");
@@ -24,7 +24,7 @@ function native(command, input) {
         child.on("error", reject);
         child.on("close", (code) => {
             if (code !== 0) {
-                reject(new Error(error.trim() || "Die Windows-Anzeigesteuerung konnte nicht gestartet werden."));
+                reject(new Error(error.trim() || "Couldn't start the Windows display helper."));
                 return;
             }
             try { resolve(JSON.parse(output)); } catch (failure) { reject(failure); }
@@ -37,7 +37,7 @@ async function loadLayout() {
     try {
         const state = JSON.parse(await readFile(layoutPath, "utf8"));
         if (state.version !== 1 || !Array.isArray(state.layout) || !Array.isArray(state.off)) {
-            throw new Error("Die gespeicherte Monitoranordnung hat ein unbekanntes Format.");
+            throw new Error("The saved monitor layout uses an unknown format.");
         }
         return state;
     } catch (error) {
@@ -53,10 +53,11 @@ async function saveLayout(state) {
     await rename(temporary, layoutPath);
 }
 
-function selection(settings) {
-    return Array.isArray(settings?.monitorIds)
+function actionSettings(settings) {
+    const ids = Array.isArray(settings?.monitorIds)
         ? [...new Set(settings.monitorIds.filter((id) => typeof id === "string" && id.length > 0))]
         : [];
+    return { ids, mode: normalizeMode(settings?.mode) };
 }
 
 const argument = (name) => process.argv[process.argv.indexOf(name) + 1];
@@ -107,10 +108,10 @@ async function refresh(inventory, forceContext) {
     for (const context of new Set([...inspectors, forceContext].filter(Boolean))) {
         const action = actions.get(context);
         const missing = (action?.ids ?? []).filter((id) => !connected.has(id)).map((id) => ({
-            id, name: saved.get(id)?.Name ?? "Gespeicherte Anzeige", number: saved.get(id)?.Number,
+            id, name: saved.get(id)?.Name ?? "Saved monitor", number: saved.get(id)?.Number,
             active: false, available: false,
         }));
-        const payload = { monitors: [...monitors, ...missing], monitorIds: action?.ids ?? [] };
+        const payload = { monitors: [...monitors, ...missing], monitorIds: action?.ids ?? [], mode: action?.mode ?? "toggle" };
         const serialized = JSON.stringify(payload);
         if (context === forceContext || action?.inspector !== serialized) {
             send("sendToPropertyInspector", context, payload);
@@ -119,10 +120,14 @@ async function refresh(inventory, forceContext) {
     }
 }
 
-async function toggle(context) {
+async function switchMonitors(context, { ids, mode }) {
     const state = await loadLayout();
     const inventory = await native("list");
-    const plan = planSwitch(inventory, actions.get(context)?.ids ?? [], state);
+    const plan = planSwitch(inventory, ids, state, mode);
+    if (!plan) {
+        await refresh(inventory, inspectors.has(context) ? context : undefined);
+        return;
+    }
     await saveLayout({ ...plan.state, off: [...new Set([...state.off, ...plan.state.off])] });
     try {
         await native("apply", {
@@ -146,7 +151,7 @@ socket.addEventListener("message", ({ data }) => {
         case "willAppear":
         case "didReceiveSettings": {
             const action = actions.get(context) ?? {};
-            action.ids = selection(payload.settings);
+            Object.assign(action, actionSettings(payload.settings));
             actions.set(context, action);
             serial(async () => refresh(await native("list")), context);
             break;
@@ -164,19 +169,21 @@ socket.addEventListener("message", ({ data }) => {
             break;
         case "sendToPlugin":
             if (payload.request === "monitors") {
-                if (!actions.has(context)) actions.set(context, { ids: selection(payload.settings) });
+                if (!actions.has(context)) actions.set(context, actionSettings(payload.settings));
                 inspectors.add(context);
                 serial(async () => refresh(await native("list"), context), context);
             }
             break;
-        case "keyDown":
-            actions.set(context, { ...actions.get(context), ids: selection(payload.settings) });
-            serial(() => toggle(context), context);
+        case "keyDown": {
+            const settings = actionSettings(payload.settings);
+            actions.set(context, { ...actions.get(context), ...settings });
+            serial(() => switchMonitors(context, settings), context);
             break;
+        }
     }
 });
 
-socket.addEventListener("error", () => console.error("Stream Deck ist nicht erreichbar."));
+socket.addEventListener("error", () => console.error("Couldn't connect to Stream Deck."));
 socket.addEventListener("close", () => clearInterval(poll));
 
 const poll = setInterval(() => {

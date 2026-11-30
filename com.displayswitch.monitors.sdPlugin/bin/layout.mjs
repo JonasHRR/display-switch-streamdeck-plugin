@@ -33,7 +33,7 @@ function nearestEdge(display, placed) {
         }
     }
     if (best) return best;
-    throw new Error("Für die verbleibenden Anzeigen konnte keine zusammenhängende Anordnung erstellt werden.");
+    throw new Error("The remaining monitors couldn't be arranged into one desktop.");
 }
 
 export function arrange(displays, primaryId) {
@@ -58,20 +58,29 @@ function isPrimary(display) {
     return display.X === 0 && display.Y === 0;
 }
 
-export function planSwitch(inventory, selectedIds, state) {
-    if (!selectedIds.length) throw new Error("Wähle in den Tasteneinstellungen mindestens einen Monitor aus.");
+export function normalizeMode(mode) {
+    return mode === "on" || mode === "off" ? mode : "toggle";
+}
+
+export function planSwitch(inventory, selectedIds, state, mode = "toggle") {
+    if (!selectedIds.length) throw new Error("Pick at least one monitor for this key first.");
     const online = new Map(inventory.map((display) => [display.Id, display]));
     const active = inventory.filter((display) => display.Active);
     const selected = selectedIds.map((id) => online.get(id));
-    if (selected.some((display) => !display)) throw new Error("Eine ausgewählte Anzeige ist derzeit nicht verbunden.");
+    if (selected.some((display) => !display)) throw new Error("One or more selected monitors aren't connected right now.");
+
+    const operation = normalizeMode(mode);
+    const turningOff = operation === "off" || (operation === "toggle" && selected.every((display) => display.Active));
+    const changes = selected.filter((display) => display.Active === turningOff);
+    if (!changes.length) return null;
+
     if (active.some((display, index) => active.slice(0, index).some((other) => overlaps(display, other)))) {
-        throw new Error("Monitor umschalten setzt einen erweiterten Windows-Desktop voraus.");
+        throw new Error("Set your monitors to Extend in Windows before using Display Switch.");
     }
 
-    const turningOff = selected.every((display) => display.Active);
-    const targets = new Set(selectedIds);
+    const targets = new Set(changes.map((display) => display.Id));
     const remaining = active.filter((display) => !turningOff || !targets.has(display.Id));
-    if (!remaining.length) throw new Error("Mindestens ein Monitor muss eingeschaltet bleiben.");
+    if (!remaining.length) throw new Error("Leave at least one monitor on.");
 
     const off = state.off.filter((id) => !online.get(id)?.Active);
     const saved = new Map(state.layout.map((display) => [display.Id, display]));
@@ -88,8 +97,8 @@ export function planSwitch(inventory, selectedIds, state) {
     if (turningOff) {
         desired = arrange(remaining, remaining.find(isPrimary)?.Id);
     } else {
-        const known = active.filter((display) => saved.has(display.Id)).map((display) => saved.get(display.Id));
-        for (const display of selected.filter((item) => !item.Active)) {
+        const known = active.map((display) => saved.get(display.Id));
+        for (const display of changes) {
             known.push(saved.get(display.Id) ?? {
                 ...display, X: Math.max(...known.map(right)), Y: active.find(isPrimary)?.Y ?? 0,
             });
@@ -104,7 +113,7 @@ export function planSwitch(inventory, selectedIds, state) {
         state: {
             version: 1,
             layout: [...saved.values()],
-            off: turningOff ? [...new Set([...off, ...selectedIds])] : off.filter((id) => !targets.has(id)),
+            off: turningOff ? [...off, ...targets] : off.filter((id) => !targets.has(id)),
         },
     };
 }

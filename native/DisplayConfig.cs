@@ -149,7 +149,7 @@ internal static class DisplayConfig
 
     private static void Check(int result, string operation)
     {
-        if (result != 0) throw new InvalidOperationException(operation + " (Windows-Fehler " + result + ").");
+        if (result != 0) throw new InvalidOperationException(operation + " (Windows error " + result + ").");
     }
 
     private static Configuration Query(uint flags)
@@ -158,16 +158,16 @@ internal static class DisplayConfig
         for (int attempt = 0; attempt < 5; attempt++)
         {
             uint paths, modes;
-            Check(GetDisplayConfigBufferSizes(flags, out paths, out modes), "Windows-Anzeigen konnten nicht ermittelt werden");
+            Check(GetDisplayConfigBufferSizes(flags, out paths, out modes), "Couldn't find your Windows monitors");
             var config = new Configuration { Paths = new Path[paths], Modes = new Mode[modes] };
             int result = QueryDisplayConfig(flags, ref paths, config.Paths, ref modes, config.Modes, IntPtr.Zero);
             if (result == 122) continue;
-            Check(result, "Windows-Anzeigen konnten nicht gelesen werden");
+            Check(result, "Couldn't read your Windows monitor setup");
             Array.Resize(ref config.Paths, (int)paths);
             Array.Resize(ref config.Modes, (int)modes);
             return config;
         }
-        throw new InvalidOperationException("Die angeschlossenen Anzeigen haben sich geändert. Erneut versuchen.");
+        throw new InvalidOperationException("The connected monitors changed. Give it another try.");
     }
 
     private static Header Request<T>(uint type, Adapter adapter, uint id)
@@ -199,7 +199,7 @@ internal static class DisplayConfig
                 var display = new Display
                 {
                     Id = String.IsNullOrEmpty(name.DevicePath) ? "output:" + key : name.DevicePath.ToLowerInvariant(),
-                    Name = String.IsNullOrEmpty(name.FriendlyName) ? "Anzeige" : name.FriendlyName,
+                    Name = String.IsNullOrEmpty(name.FriendlyName) ? "Monitor" : name.FriendlyName,
                     Active = candidate.IsActive,
                     Rotation = path.Target.Rotation == 0 ? 1 : path.Target.Rotation,
                     Scaling = path.Target.Scaling == 0 ? 128 : path.Target.Scaling,
@@ -211,7 +211,7 @@ internal static class DisplayConfig
                 if (display.Active)
                 {
                     if (path.Source.ModeIndex >= active.Modes.Length)
-                        throw new InvalidOperationException("Windows hat die Position einer aktiven Anzeige nicht geliefert.");
+                        throw new InvalidOperationException("Windows didn't report the position of an active monitor.");
                     var source = active.Modes[path.Source.ModeIndex].Data.Source;
                     display.X = source.Position.X;
                     display.Y = source.Position.Y;
@@ -264,14 +264,14 @@ internal static class DisplayConfig
     {
         if (desired.Length == 0 || desired.Count(d => d.X == 0 && d.Y == 0) != 1 ||
             desired.Any(d => d.Width == 0 || d.Height == 0) || desired.Select(d => d.Id).Distinct().Count() != desired.Length)
-            throw new InvalidOperationException("Die Anordnung benötigt mindestens eine Anzeige und genau einen Hauptmonitor.");
+            throw new InvalidOperationException("Your layout needs at least one monitor and a single primary monitor.");
 
         var requested = desired.Select(d => outputs.SingleOrDefault(o => o.Display.Id == d.Id)).ToArray();
         if (requested.Any(o => o == null))
-            throw new InvalidOperationException("Mindestens eine ausgewählte Anzeige ist nicht mehr verbunden.");
+            throw new InvalidOperationException("One or more selected monitors just disconnected.");
         var paths = new Path[desired.Length];
         if (!AssignSources(requested, paths, new HashSet<string>(), 0))
-            throw new InvalidOperationException("Windows kann diesen Anzeigen keine getrennten Bildquellen zuweisen.");
+            throw new InvalidOperationException("Windows couldn't set these monitors up as separate displays.");
 
         var modes = new List<Mode>();
         for (int i = 0; i < desired.Length; i++)
@@ -318,40 +318,40 @@ internal static class DisplayConfig
         var outputs = Inventory(before, true);
         var active = new HashSet<string>(outputs.Where(o => o.Display.Active).Select(o => o.Display.Id));
         if (!active.SetEquals(request.ExpectedActive))
-            throw new InvalidOperationException("Die aktiven Anzeigen haben sich geändert. Drücke die Taste erneut.");
+            throw new InvalidOperationException("The active monitors changed. Press the key again.");
         var desired = request.Desired;
         var proposed = Build(outputs, desired);
         int validation = proposed.Set(Validate);
         if (validation == 5)
-            throw new InvalidOperationException("Windows verweigert den Zugriff auf den aktiven Desktop (Windows-Fehler 5).");
+            throw new InvalidOperationException("Windows blocked access to the active desktop (Windows error 5).");
         uint options = 0;
         if (validation != 0)
         {
             options = AllowChanges;
-            Check(proposed.Set(Validate | options), "Windows hat die gewünschte Anordnung abgelehnt");
+            Check(proposed.Set(Validate | options), "Windows rejected that monitor layout");
         }
         if (command == "validate") return;
 
         try
         {
             // Save only after verifying that the driver applied the requested positions.
-            Check(proposed.Set(Apply | options), "Die Anzeigen konnten nicht umgeschaltet werden");
+            Check(proposed.Set(Apply | options), "Couldn't switch the monitors");
             for (int attempt = 0; attempt < 5; attempt++)
             {
                 var current = Query(ActivePaths);
                 if (Matches(desired, Inventory(current, false)))
                 {
-                    Check(current.Set(Apply | Save), "Windows konnte die Anordnung nicht speichern");
+                    Check(current.Set(Apply | Save), "Windows couldn't save the layout");
                     return;
                 }
                 Thread.Sleep(300);
             }
-            throw new InvalidOperationException("Der Grafiktreiber hat die gewünschte Anordnung verändert.");
+            throw new InvalidOperationException("The graphics driver changed the requested layout.");
         }
         catch (Exception error)
         {
-            Check(before.Set(Apply), "Wiederherstellen der vorherigen Windows-Anordnung fehlgeschlagen");
-            throw new InvalidOperationException(error.Message + " Die vorherige Anordnung wurde wiederhergestellt.");
+            Check(before.Set(Apply), "Couldn't restore the previous Windows layout");
+            throw new InvalidOperationException(error.Message + " Your previous layout was restored.");
         }
     }
 
@@ -374,7 +374,7 @@ internal static class DisplayConfig
                     Console.WriteLine("true");
                     break;
                 default:
-                    throw new ArgumentException("Erwartet: list, validate oder apply.");
+                    throw new ArgumentException("Use list, validate, or apply.");
             }
             return 0;
         }

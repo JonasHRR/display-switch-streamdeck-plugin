@@ -9,7 +9,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 $source = Join-Path $PSScriptRoot 'native\DisplayConfig.cs'
 $binary = Join-Path $plugin 'bin\display-config.exe'
 & $compiler /nologo /optimize+ /target:exe /reference:System.Web.Extensions.dll "/out:$binary" $source
-if ($LASTEXITCODE -ne 0) { throw "Der Compiler meldete Fehler $LASTEXITCODE." }
+if ($LASTEXITCODE -ne 0) { throw "The C# compiler exited with error $LASTEXITCODE." }
 
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $destination = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'DisplaySwitch.streamDeckPlugin'
