@@ -1,0 +1,1 @@
+# display-switch-streamdeck-plugin
