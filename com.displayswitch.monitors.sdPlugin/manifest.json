@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.displayswitch.monitors",
+  "Name": "Display Switch",
+  "Description": "Schaltet ausgewählte Windows-Anzeigen um und stellt ihre Anordnung wieder her.",
+  "Author": "Display Switch",
+  "Version": "1.0.2.0",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "7.6" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Nodejs": { "Version": "20" },
+  "CodePath": "bin/plugin.js",
+  "Icon": "imgs/plugin",
+  "Category": "Display Switch",
+  "CategoryIcon": "imgs/category",
+  "Actions": [
+    {
+      "UUID": "com.displayswitch.monitors.toggle",
+      "Name": "Monitor umschalten",
+      "Tooltip": "Ausgewählte Monitore ein- oder ausschalten",
+      "Icon": "imgs/action",
+      "Controllers": ["Keypad"],
+      "DisableAutomaticStates": true,
+      "PropertyInspectorPath": "ui/monitors.html",
+      "SupportedInMultiActions": false,
+      "States": [{ "Name": "Aus", "Image": "imgs/off" }, { "Name": "An", "Image": "imgs/on" }]
+    }
+  ]
+}
