@@ -18,6 +18,8 @@ $stream = [IO.File]::Create($destination)
 try {
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
+        $license = Join-Path $PSScriptRoot 'LICENSE'
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $license, 'com.displayswitch.monitors.sdPlugin/LICENSE') | Out-Null
         foreach ($file in Get-ChildItem -LiteralPath $plugin -File -Recurse) {
             $relative = $file.FullName.Substring($PSScriptRoot.Length + 1).Replace('\', '/')
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $relative) | Out-Null

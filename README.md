@@ -25,3 +25,7 @@ You'll need Windows 10 or later, Stream Deck 7.6 or later, and your monitors set
 From the project folder, run `.\build.ps1` in PowerShell. It uses the Windows .NET Framework C# compiler and creates `dist\DisplaySwitch.streamDeckPlugin`.
 
 The saved monitor layout lives in `%LOCALAPPDATA%\DisplaySwitchStreamDeck\layout.json`.
+
+## License
+
+Display Switch is shared under the [MIT License](LICENSE). The bundled WebSocket client keeps its [own MIT notice](com.displayswitch.monitors.sdPlugin/bin/node_modules/ws/LICENSE).
