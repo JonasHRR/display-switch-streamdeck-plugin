@@ -4,7 +4,7 @@
   "Name": "Display Switch",
   "Description": "Turn your Windows monitors on or off from Stream Deck and bring back your layout.",
   "Author": "Display Switch",
-  "Version": "1.1.0.0",
+  "Version": "1.2.0.0",
   "SDKVersion": 2,
   "Software": { "MinimumVersion": "7.6" },
   "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],

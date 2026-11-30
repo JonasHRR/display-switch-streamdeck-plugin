@@ -3,13 +3,18 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { keyImage, monitorBadge } from "./key-image.mjs";
 import { normalizeMode, planSwitch } from "./layout.mjs";
+import { applySwitch } from "./switch-state.mjs";
 
 const helperPath = fileURLToPath(new URL("./display-config.exe", import.meta.url));
 const dataPath = join(process.env.LOCALAPPDATA, "DisplaySwitchStreamDeck");
 const layoutPath = join(dataPath, "layout.json");
 const actions = new Map();
 const inspectors = new Set();
+const monitorNumbers = new Map();
+let activeMonitors = new Map();
+let loadedNumbers = false;
 let tasks = Promise.resolve();
 let progress = false;
 
@@ -24,10 +29,17 @@ function native(command, input) {
         child.on("error", reject);
         child.on("close", (code) => {
             if (code !== 0) {
-                reject(new Error(error.trim() || "Couldn't start the Windows display helper."));
+                const failure = new Error(error.trim() || "Couldn't start the Windows display helper.");
+                failure.layoutUncertain = command === "apply" && code !== 1;
+                reject(failure);
                 return;
             }
-            try { resolve(JSON.parse(output)); } catch (failure) { reject(failure); }
+            try {
+                resolve(JSON.parse(output));
+            } catch (failure) {
+                failure.layoutUncertain = command === "apply";
+                reject(failure);
+            }
         });
         child.stdin.end(input === undefined ? undefined : JSON.stringify(input));
     });
@@ -84,33 +96,64 @@ function serial(work, context) {
     tasks = tasks.then(work).catch((error) => report(error, context));
 }
 
-async function refresh(inventory, forceContext) {
+function rememberNumbers(inventory) {
+    for (const display of inventory) {
+        if (display.Number) monitorNumbers.set(display.Id, display.Number);
+    }
+}
+
+async function refreshKeys(inventory) {
+    if (!loadedNumbers) {
+        loadedNumbers = true;
+        try {
+            rememberNumbers((await loadLayout()).layout);
+        } catch (error) {
+            report(error);
+        }
+    }
+    activeMonitors = new Map(inventory.filter((display) => display.Active).map((display) => [display.Id, display]));
+    rememberNumbers(activeMonitors.values());
+
     for (const [context, action] of actions) {
-        const fullyOn = action.ids.length > 0 && action.ids.every((id) =>
-            inventory.some((display) => display.Id === id && display.Active));
+        const fullyOn = action.ids.length > 0 && action.ids.every((id) => activeMonitors.has(id));
         const state = fullyOn ? 1 : 0;
+        const badge = monitorBadge(action.ids, monitorNumbers);
+        if (action.badge !== badge) {
+            if (badge || action.badge) {
+                for (const imageState of [0, 1]) {
+                    send("setImage", context, { state: imageState, target: 0, image: keyImage(imageState, badge) });
+                }
+            }
+            action.badge = badge;
+        }
         if (action.state !== state) {
             send("setState", context, { state });
             action.state = state;
         }
     }
+}
+
+async function refreshInspectors(forceContext) {
     if (!inspectors.size && !forceContext) return;
 
+    const inventory = await native("list");
     const saved = new Map((await loadLayout()).layout.map((display) => [display.Id, display]));
     const monitors = inventory.map((display) => {
-        const previous = saved.get(display.Id);
         return {
-            id: display.Id, name: display.Name, number: display.Number ?? previous?.Number,
+            id: display.Id, name: display.Name, number: display.Number ?? monitorNumbers.get(display.Id) ?? saved.get(display.Id)?.Number,
             active: display.Active, available: true, primary: display.Active && display.X === 0 && display.Y === 0,
         };
     });
     const connected = new Set(monitors.map((monitor) => monitor.id));
     for (const context of new Set([...inspectors, forceContext].filter(Boolean))) {
         const action = actions.get(context);
-        const missing = (action?.ids ?? []).filter((id) => !connected.has(id)).map((id) => ({
-            id, name: saved.get(id)?.Name ?? "Saved monitor", number: saved.get(id)?.Number,
-            active: false, available: false,
-        }));
+        const missing = (action?.ids ?? []).filter((id) => !connected.has(id)).map((id) => {
+            const active = activeMonitors.get(id);
+            return {
+                id, name: active?.Name ?? saved.get(id)?.Name ?? "Saved monitor",
+                number: monitorNumbers.get(id) ?? saved.get(id)?.Number, active: Boolean(active), available: Boolean(active),
+            };
+        });
         const payload = { monitors: [...monitors, ...missing], monitorIds: action?.ids ?? [], mode: action?.mode ?? "toggle" };
         const serialized = JSON.stringify(payload);
         if (context === forceContext || action?.inspector !== serialized) {
@@ -122,23 +165,21 @@ async function refresh(inventory, forceContext) {
 
 async function switchMonitors(context, { ids, mode }) {
     const state = await loadLayout();
-    const inventory = await native("list");
+    const inventory = await native("list-for-switch");
     const plan = planSwitch(inventory, ids, state, mode);
     if (!plan) {
-        await refresh(inventory, inspectors.has(context) ? context : undefined);
+        await refreshKeys(inventory);
+        await refreshInspectors(inspectors.has(context) ? context : undefined);
         return;
     }
-    await saveLayout({ ...plan.state, off: [...new Set([...state.off, ...plan.state.off])] });
-    try {
-        await native("apply", {
-            ExpectedActive: inventory.filter((display) => display.Active).map((display) => display.Id),
-            Desired: plan.desired,
-        });
-    } catch (error) {
-        await saveLayout({ ...plan.state, off: state.off });
-        throw error;
-    }
-    await refresh(await native("list"), inspectors.has(context) ? context : undefined);
+
+    rememberNumbers(inventory);
+    await applySwitch(state, plan, (desired) => native("apply", {
+        ExpectedActive: inventory.filter((display) => display.Active).map((display) => display.Id),
+        Desired: desired,
+    }), saveLayout);
+    await refreshKeys(await native("list-active"));
+    await refreshInspectors(inspectors.has(context) ? context : undefined);
 }
 
 socket.addEventListener("open", () => {
@@ -153,7 +194,10 @@ socket.addEventListener("message", ({ data }) => {
             const action = actions.get(context) ?? {};
             Object.assign(action, actionSettings(payload.settings));
             actions.set(context, action);
-            serial(async () => refresh(await native("list")), context);
+            serial(async () => {
+                await refreshKeys(await native("list-active"));
+                if (inspectors.has(context)) await refreshInspectors();
+            }, context);
             break;
         }
         case "willDisappear":
@@ -162,16 +206,20 @@ socket.addEventListener("message", ({ data }) => {
             break;
         case "propertyInspectorDidAppear":
             inspectors.add(context);
-            serial(async () => refresh(await native("list"), context), context);
+            serial(() => refreshInspectors(context), context);
             break;
         case "propertyInspectorDidDisappear":
             inspectors.delete(context);
             break;
         case "sendToPlugin":
             if (payload.request === "monitors") {
+                if (payload.background) {
+                    if (inspectors.has(context)) serial(() => refreshInspectors(), context);
+                    break;
+                }
                 if (!actions.has(context)) actions.set(context, actionSettings(payload.settings));
                 inspectors.add(context);
-                serial(async () => refresh(await native("list"), context), context);
+                serial(() => refreshInspectors(context), context);
             }
             break;
         case "keyDown": {
@@ -190,6 +238,6 @@ const poll = setInterval(() => {
     if (progress || !actions.size) return;
     progress = true;
     serial(async () => {
-        try { await refresh(await native("list")); } finally { progress = false; }
+        try { await refreshKeys(await native("list-active")); } finally { progress = false; }
     });
 }, 5000);

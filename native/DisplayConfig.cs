@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -180,10 +181,37 @@ internal static class DisplayConfig
         return adapter.High + ":" + adapter.Low + ":" + id;
     }
 
-    private static List<Output> Inventory(Configuration active, bool includeInactive)
+    private static Display Identify(Path path, bool isActive, string endpoint)
+    {
+        var name = new TargetName { Header = Request<TargetName>(2, path.Target.Adapter, path.Target.Id) };
+        GetTargetName(ref name);
+        var display = new Display
+        {
+            Id = String.IsNullOrEmpty(name.DevicePath) ? "output:" + endpoint : name.DevicePath.ToLowerInvariant(),
+            Name = String.IsNullOrEmpty(name.FriendlyName) ? "Monitor" : name.FriendlyName,
+            Active = isActive,
+            Rotation = path.Target.Rotation == 0 ? 1 : path.Target.Rotation,
+            Scaling = path.Target.Scaling == 0 ? 128 : path.Target.Scaling,
+            Refresh = path.Target.Refresh,
+            Scan = path.Target.Scan,
+            PixelFormat = 4
+        };
+
+        if (isActive)
+        {
+            var sourceName = new SourceName { Header = Request<SourceName>(1, path.Source.Adapter, path.Source.Id) };
+            if (GetSourceName(ref sourceName) == 0 && !String.IsNullOrEmpty(sourceName.GdiName) &&
+                sourceName.GdiName.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase))
+                display.Number = sourceName.GdiName.Substring(@"\\.\DISPLAY".Length);
+        }
+        return display;
+    }
+
+    private static List<Output> Inventory(Configuration active, bool includeInactive, bool tolerateMissingModes = false)
     {
         var outputs = new List<Output>();
         var targets = new Dictionary<string, Output>();
+        var skippedActive = new HashSet<string>();
         var candidates = active.Paths.Select(path => new { Path = path, IsActive = true }).Concat(
             (includeInactive ? Query(AllPaths).Paths : new Path[0]).Select(path => new { Path = path, IsActive = false }));
         foreach (var candidate in candidates)
@@ -194,36 +222,28 @@ internal static class DisplayConfig
             Output output;
             if (!targets.TryGetValue(key, out output))
             {
-                var name = new TargetName { Header = Request<TargetName>(2, path.Target.Adapter, path.Target.Id) };
-                GetTargetName(ref name);
-                var display = new Display
+                if (!candidate.IsActive && skippedActive.Contains(key)) continue;
+                if (candidate.IsActive && (path.Source.ModeIndex >= active.Modes.Length ||
+                    active.Modes[path.Source.ModeIndex].Type != 1))
                 {
-                    Id = String.IsNullOrEmpty(name.DevicePath) ? "output:" + key : name.DevicePath.ToLowerInvariant(),
-                    Name = String.IsNullOrEmpty(name.FriendlyName) ? "Monitor" : name.FriendlyName,
-                    Active = candidate.IsActive,
-                    Rotation = path.Target.Rotation == 0 ? 1 : path.Target.Rotation,
-                    Scaling = path.Target.Scaling == 0 ? 128 : path.Target.Scaling,
-                    Refresh = path.Target.Refresh,
-                    Scan = path.Target.Scan,
-                    PixelFormat = 4
-                };
+                    if (!tolerateMissingModes)
+                        throw new InvalidOperationException("Windows didn't report the position of an active monitor.");
+                    // This target is active even if an alternate path shows up in the all-paths query.
+                    skippedActive.Add(key);
+                    continue;
+                }
 
+                var display = Identify(path, candidate.IsActive, key);
                 if (display.Active)
                 {
-                    if (path.Source.ModeIndex >= active.Modes.Length)
-                        throw new InvalidOperationException("Windows didn't report the position of an active monitor.");
                     var source = active.Modes[path.Source.ModeIndex].Data.Source;
                     display.X = source.Position.X;
                     display.Y = source.Position.Y;
                     display.Width = source.Width;
                     display.Height = source.Height;
                     display.PixelFormat = source.PixelFormat;
-                    if (path.Target.ModeIndex < active.Modes.Length)
+                    if (path.Target.ModeIndex < active.Modes.Length && active.Modes[path.Target.ModeIndex].Type == 2)
                         display.Signal = active.Modes[path.Target.ModeIndex].Data.Target;
-                    var sourceName = new SourceName { Header = Request<SourceName>(1, path.Source.Adapter, path.Source.Id) };
-                    if (GetSourceName(ref sourceName) == 0 && !String.IsNullOrEmpty(sourceName.GdiName) &&
-                        sourceName.GdiName.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase))
-                        display.Number = sourceName.GdiName.Substring(@"\\.\DISPLAY".Length);
                 }
                 else
                 {
@@ -244,6 +264,13 @@ internal static class DisplayConfig
                 output.Options.Add(path);
         }
         return outputs;
+    }
+
+    private static object ListActive()
+    {
+        return Query(ActivePaths).Paths.GroupBy(path => Endpoint(path.Target.Adapter, path.Target.Id))
+            .Select(group => Identify(group.First(), true, group.Key))
+            .Select(display => new { display.Id, display.Name, display.Number, display.Active }).ToArray();
     }
 
     private static bool AssignSources(Output[] outputs, Path[] paths, HashSet<string> inUse, int index)
@@ -312,6 +339,11 @@ internal static class DisplayConfig
             o.Display.Width == d.Width && o.Display.Height == d.Height && o.Display.Rotation == d.Rotation));
     }
 
+    private sealed class RollbackFailedException : Exception
+    {
+        public RollbackFailedException(string message, Exception cause) : base(message, cause) { }
+    }
+
     private static void Change(string command, ChangeRequest request)
     {
         var before = Query(ActivePaths);
@@ -350,38 +382,45 @@ internal static class DisplayConfig
         }
         catch (Exception error)
         {
-            Check(before.Set(Apply), "Couldn't restore the previous Windows layout");
+            int rollback = before.Set(Apply);
+            if (rollback != 0)
+                throw new RollbackFailedException(error.Message + " Couldn't restore the previous Windows layout (Windows error " + rollback + ").", error);
             throw new InvalidOperationException(error.Message + " Your previous layout was restored.");
         }
     }
 
     public static int Main(string[] args)
     {
-        Console.InputEncoding = new UTF8Encoding(false);
-        Console.OutputEncoding = new UTF8Encoding(false);
-        var json = new JavaScriptSerializer();
         try
         {
+            var utf8 = new UTF8Encoding(false);
+            Console.OutputEncoding = utf8;
+            var json = new JavaScriptSerializer();
             string command = args.Length == 1 ? args[0] : "";
             switch (command)
             {
                 case "list":
-                    Console.WriteLine(json.Serialize(Inventory(Query(ActivePaths), true).Select(o => o.Display).ToArray()));
+                case "list-for-switch":
+                    Console.WriteLine(json.Serialize(Inventory(Query(ActivePaths), true, command == "list").Select(o => o.Display).ToArray()));
+                    break;
+                case "list-active":
+                    Console.WriteLine(json.Serialize(ListActive()));
                     break;
                 case "validate":
                 case "apply":
-                    Change(command, json.Deserialize<ChangeRequest>(Console.In.ReadToEnd()));
+                    using (var input = new StreamReader(Console.OpenStandardInput(), utf8, false))
+                        Change(command, json.Deserialize<ChangeRequest>(input.ReadToEnd()));
                     Console.WriteLine("true");
                     break;
                 default:
-                    throw new ArgumentException("Use list, validate, or apply.");
+                    throw new ArgumentException("Use list, list-active, list-for-switch, validate, or apply.");
             }
             return 0;
         }
         catch (Exception error)
         {
             Console.Error.WriteLine(error.Message);
-            return 1;
+            return error is RollbackFailedException ? 2 : 1;
         }
     }
 }

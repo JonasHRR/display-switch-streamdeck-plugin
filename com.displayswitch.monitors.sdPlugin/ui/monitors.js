@@ -29,6 +29,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
     const socket = new WebSocket(`ws://127.0.0.1:${port}`);
     const send = (command, payload) => socket.send(JSON.stringify({ event: command, action, context: uuid, payload }));
     let responseTimeout;
+    let inventoryPoll;
 
     const request = (attempt) => {
         send("sendToPlugin", { request: "monitors", settings });
@@ -47,9 +48,13 @@ window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => 
         socket.send(JSON.stringify({ event, uuid }));
         refresh.disabled = false;
         load();
+        inventoryPoll = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) send("sendToPlugin", { request: "monitors", background: true });
+        }, 10000);
     });
     socket.addEventListener("close", () => {
         clearTimeout(responseTimeout);
+        clearInterval(inventoryPoll);
         refresh.disabled = true;
         mode.disabled = true;
         list.querySelectorAll("input").forEach((input) => { input.disabled = true; });
